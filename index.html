@@ -685,8 +685,8 @@
     <div class="resort-bar" id="resortBar"></div>
     <div class="mode-row">
       <div class="segmented" id="viewSwitcher">
-        <button data-view="gps" class="active">GPS Zemljevid</button>
-        <button data-view="panorama">Panorama</button>
+        <button data-view="gps">GPS Zemljevid</button>
+        <button data-view="panorama" class="active">Panorama</button>
       </div>
       <div class="source-pill" id="sourcePill">Lokalni podatki</div>
     </div>
@@ -1134,7 +1134,8 @@
 
     let state = {
       selectedResort: "tarvisio", // "all" ali resort.id
-      viewMode: "gps",            // "gps" | "panorama"
+      viewMode: "panorama",       // "gps" | "panorama" (privzeto panorama)
+      preferredView: "panorama",  // zadnji pogled, ki ga je izbral uporabnik
       basemap: "topo",            // "topo" | "sat"
       showPistesOverlay: true,
       tab: "pistes",              // "pistes" | "lifts"
@@ -1925,6 +1926,7 @@
           state.viewMode = "gps";
           updateViewSwitcher();
           initMap();
+          renderAll();
         } else {
           renderAll();
           centerCurrentView();
@@ -1939,7 +1941,12 @@
         btn.innerHTML = `${r.name.split(" / ")[0]} <span class="pct">${st.openPct}%</span>`;
         btn.onclick = () => {
           state.selectedResort = r.id;
-          if (state.viewMode === "panorama") {
+          if (state.viewMode !== state.preferredView) {
+            // po pregledu "Vsa" (samo GPS) nazaj na izbrani pogled, privzeto panorama
+            state.viewMode = state.preferredView;
+            updateViewSwitcher();
+            initMap();
+          } else if (state.viewMode === "panorama") {
             loadPanoramaImageForCurrentResort();
             populateCalibSelect();
           } else {
@@ -2206,6 +2213,7 @@
       btn.onclick = (e) => {
         e.stopPropagation();
         const next = btn.dataset.view;
+        state.preferredView = next;
         if (next === state.viewMode) return;
         state.viewMode = next;
         updateViewSwitcher();
