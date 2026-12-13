@@ -1,10 +1,12 @@
 name: Posodobi Infoneve data.json
 
 on:
-  schedule:
-    # 06:30 UTC = 07:30 CET, 08:00 UTC = 09:00 CET
-    - cron: "30 6 * * *"
-    - cron: "0 8 * * *"
+  # Samodejni urnik je izklopljen, ker turismofvg.it ne odgovarja GitHubovim
+  # strežnikom (ConnectTimeout). Podatke posodabljamo s telefona: ./posodobi.sh
+  # Za ponovni vklop odstranite '#' pred spodnjimi vrsticami.
+  # schedule:
+  #   - cron: "30 6 * * *"   # 07:30 CET
+  #   - cron: "0 8 * * *"    # 09:00 CET
   workflow_dispatch:
 
 permissions:

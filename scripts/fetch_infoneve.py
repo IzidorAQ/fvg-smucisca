@@ -17,6 +17,12 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup, Tag
 
+try:
+    import lxml  # noqa: F401
+    PARSER = "lxml"
+except ImportError:  # npr. telefon brez lxml -> vgrajeni razčlenjevalnik
+    PARSER = "html.parser"
+
 BASE_URL = "https://www.turismofvg.it/montagna/infoneve"
 HEADERS = {
     "User-Agent": (
@@ -40,7 +46,7 @@ DEFAULT_RESORTS = [
 def fetch_html(session: requests.Session, url: str) -> BeautifulSoup:
     resp = session.get(url, headers=HEADERS, timeout=25)
     resp.raise_for_status()
-    return BeautifulSoup(resp.text, "lxml")
+    return BeautifulSoup(resp.text, PARSER)
 
 
 def discover_hubs(session: requests.Session) -> list[dict[str, str]]:
