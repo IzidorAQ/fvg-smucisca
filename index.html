@@ -1048,27 +1048,44 @@
     // Iz vgrajene baze se ohrani le geometrija (coords), ki jo priredimo
     // po oznaki (code) ali po imenu. Če Infoneve za smučišče ne vrne nič,
     // ostanejo vgrajeni podatki.
+    function matchKey(name) {
+      // "Seggiovia Valvan - 4 posti" -> "valvan"
+      return normalizeName(String(name || "").replace(/-\s*\d+\s*posti/i, "").replace(/\(.*?\)/g, ""));
+    }
+
     function mergeInfoneveList(localList, extList, isPiste) {
+      // Oznake v vgrajeni bazi so uradne le, če so oblike "12", "3a", "101".
+      const officialCode = c => /^\d{1,3}[a-z]?$/i.test(String(c || ""));
       const byCode = new Map();
-      const byName = new Map();
       for (const l of localList) {
-        if (l.code) byCode.set(String(l.code).toLowerCase(), l);
-        byName.set(normalizeName(l.name), l);
+        if (officialCode(l.code)) byCode.set(String(l.code).toLowerCase(), l);
       }
+      const findLocal = e => {
+        const code = String(e.code || "").toLowerCase();
+        // Kjer ima vgrajena baza uradne oznake (Tarvisio), velja samo oznaka.
+        if (code && byCode.size) return byCode.get(code) || null;
+        const k = matchKey(e.name);
+        if (!k) return null;
+        const hit = localList.find(l => matchKey(l.name) === k);
+        if (hit) return hit;
+        // delno ujemanje le za zgornji/spodnji del iste proge,
+        // npr. "Zoncolan 3 - Bassa" -> "Zoncolan 3", "Salomon Alta" -> "Salomon"
+        return localList.find(l => {
+          const lk = matchKey(l.name);
+          return lk.length >= 4 && k.startsWith(lk) && /^(alta|bassa|alto|basso)$/.test(k.slice(lk.length));
+        }) || null;
+      };
       return extList.map(e => {
-        const code = (e.code || "").toLowerCase();
-        const local = (code && byCode.get(code))
-          || byName.get(normalizeName(e.name))
-          || byName.get(normalizeName(e.fullName || ""));
+        const local = findLocal(e);
         const item = {
-          code: e.code || (local ? local.code : ""),
+          code: e.code || "",
           name: e.name,
           status: e.status || "closed",
           coords: local ? local.coords : null
         };
         if (isPiste) {
           item.difficulty = e.difficulty || (local && local.difficulty) || "red";
-          item.lengthM = Number(e.lengthM) || (local ? local.lengthM : 0) || 0;
+          item.lengthM = Number(e.lengthM) || 0;
         }
         return item;
       });

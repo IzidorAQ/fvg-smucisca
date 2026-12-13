@@ -104,7 +104,15 @@ CODE_RE = re.compile(r"^([0-9]{1,3}[a-z]?[0-9]?|[a-z][0-9]?)\s+(.+)$", re.I)
 
 
 def split_code(full_name: str) -> tuple[str, str]:
-    """'4a Variante "B"' -> ('4a', 'Variante "B"')"""
+    """'4a Variante "B"' -> ('4a', 'Variante "B"')
+    'Pradibosco|1a-Skiweg Lavadin' -> ('P1a', 'Skiweg Lavadin (Pradibosco)')
+    'Pradibosco|Skilift' -> ('', 'Skilift (Pradibosco)')"""
+    if "|" in full_name:
+        area, rest = (x.strip() for x in full_name.split("|", 1))
+        m = re.match(r"^([0-9]{1,3}[a-z]?)\s*-\s*(.+)$", rest, re.I)
+        if m:
+            return f"{area[:1].upper()}{m.group(1)}", f"{m.group(2).strip()} ({area})"
+        return "", f"{rest} ({area})"
     m = CODE_RE.match(full_name)
     if m:
         return m.group(1), m.group(2).strip()
