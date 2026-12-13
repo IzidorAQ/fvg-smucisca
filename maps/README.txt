@@ -1,6 +1,6 @@
-V to mapo shranite panoramske slike preostalih smučišč z natančno temi imeni:
+Panoramske slike smučišč (uradne panorame PromoTurismoFVG, brez legende):
 
-- tarvisio.jpg      (že priloženo!)
+- tarvisio.jpg
 - zoncolan.jpg
 - sellanevea.jpg
 - fornidisopra.jpg
@@ -8,6 +8,7 @@ V to mapo shranite panoramske slike preostalih smučišč z natančno temi imeni
 - piancavallo.jpg
 - sauris.jpg
 
-Nato v aplikaciji preklopite na pogled "Panorama", kliknite gumb "TOČKE" (kalibracija),
-postavite značke prog in naprav ter kliknite "Izvozi JSON" -> datoteko shranite kot
-panorama_pins.json v koren repozitorija.
+Položaji značk so v index.html (DEFAULT_PANO_PINS), v odstotkih širine/višine slike,
+ključi so oznake z Infoneve, npr. "piste:4a", "lift:101".
+Ročno jih lahko premaknete z gumbom "TOČKE" v pogledu Panorama in jih izvozite
+z "Izvozi JSON" kot panorama_pins.json v koren repozitorija.
