@@ -83,82 +83,108 @@ def discover_hubs(session: requests.Session) -> list[dict[str, str]]:
     return DEFAULT_RESORTS
 
 
+# Struktura strani Infoneve (preverjeno na HTML z dne 2026-12-13):
+#   .c-snowreportdetail__tablerow                       ena proga / naprava
+#     [class*=tablerowname] span                        "4 Pista B"
+#     .o-status.o-status--open | --close                stanje
+#     .o-difficulty.o-difficulty--N  title="medium|high|expert"
+#     [class*=tablerowaccordion] > div                  "Lunghezza: 2030 m", "Dislivello: 640 m"
+# Zavihki: type=1 piste, type=4 impianti/tappeti, type=2 fondo, type=3 strutture.
+ROW_SELECTOR = ".c-snowreportdetail__tablerow"
+
+DIFFICULTY_MAP = {
+    # title / številka v razredu -> barva proge
+    "easy": "blue", "facile": "blue", "1": "blue",
+    "medium": "blue", "media": "blue", "2": "blue",
+    "high": "red", "difficile": "red", "3": "red",
+    "expert": "black", "esperto": "black", "4": "black",
+}
+
+CODE_RE = re.compile(r"^([0-9]{1,3}[a-z]?[0-9]?|[a-z][0-9]?)\s+(.+)$", re.I)
+
+
+def split_code(full_name: str) -> tuple[str, str]:
+    """'4a Variante "B"' -> ('4a', 'Variante "B"')"""
+    m = CODE_RE.match(full_name)
+    if m:
+        return m.group(1), m.group(2).strip()
+    return "", full_name
+
+
 def detect_status(row: Tag) -> str:
-    blob = " ".join(
-        [
-            " ".join(row.get("class", [])),
-            " ".join(" ".join(el.get("class", [])) for el in row.find_all(True)),
-            " ".join(
-                el.get("alt", "") + " " + el.get("title", "") + " " + el.get("src", "")
-                for el in row.find_all(["img", "span", "i", "svg"])
-            ),
-        ]
-    ).lower()
-
-    if any(k in blob for k in ("apert", "open", "green", "verde", "status-1", "icon-ok", "check")):
-        if any(k in blob for k in ("parzial", "partial", "yellow", "giall", "orange", "pedon")):
-            return "partial"
+    el = row.select_one(".o-status")
+    classes = " ".join(el.get("class", [])).lower() if el else ""
+    if "--open" in classes:
         return "open"
-    if any(k in blob for k in ("parzial", "partial", "yellow", "giall", "orange", "pedon")):
+    if "--close" in classes:
+        return "closed"
+    if any(k in classes for k in ("partial", "parzial", "warning", "--mid")):
         return "partial"
-    if any(k in blob for k in ("chius", "closed", "red", "ross", "status-0", "icon-close")):
-        return "closed"
-
-    text = row.get_text(" ", strip=True).lower()
-    if "chius" in text:
-        return "closed"
-    if "apert" in text:
-        return "open"
     return "closed"
 
 
 def detect_difficulty(row: Tag) -> str:
-    blob = " ".join(
-        [
-            " ".join(" ".join(el.get("class", [])) for el in row.find_all(True)),
-            " ".join(
-                el.get("alt", "") + " " + el.get("title", "") + " " + el.get("src", "")
-                for el in row.find_all(["img", "span", "i"])
-            ),
-        ]
-    ).lower()
-
-    if any(k in blob for k in ("ner", "black", "difficile", "hard", "diff-3")):
-        return "black"
-    if any(k in blob for k in ("ross", "red", "media", "medium", "diff-2")):
-        return "red"
-    if any(k in blob for k in ("blu", "blue", "facil", "easy", "azzurr", "diff-1")):
-        return "blue"
-    return "red"
+    el = row.select_one(".o-difficulty")
+    if not el:
+        return ""
+    title = (el.get("title") or "").strip().lower()
+    if title in DIFFICULTY_MAP:
+        return DIFFICULTY_MAP[title]
+    m = re.search(r"o-difficulty--(\d)", " ".join(el.get("class", [])))
+    return DIFFICULTY_MAP.get(m.group(1), "red") if m else "red"
 
 
-def parse_length_m(text: str) -> int:
-    m = re.search(r"Lunghezza\s*:\s*([\d\.]+)\s*m", text, flags=re.I)
-    if not m:
-        m = re.search(r"\b(\d{2,5})\s*m\b", text)
-    if not m:
-        return 0
-    return int(m.group(1).replace(".", ""))
+def row_details(row: Tag) -> dict[str, str]:
+    """Podrobnosti iz harmonike, npr. {'lunghezza': '2030 m', 'dislivello': '640 m'}."""
+    out: dict[str, str] = {}
+    for div in row.select("[class*='tablerowaccordion'] > div"):
+        spans = div.find_all("span")
+        if len(spans) >= 2:
+            key = spans[0].get_text(" ", strip=True).rstrip(":").strip().lower()
+            out[key] = spans[1].get_text(" ", strip=True)
+    return out
 
 
-def clean_item_name(row: Tag) -> str:
-    for sel in (".pista-name", ".impianto-name", ".name", ".title", "strong", "h4", "h5"):
-        el = row.select_one(sel)
-        if el and el.get_text(strip=True):
-            return " ".join(el.get_text(" ", strip=True).split())
-
-    text = " ".join(row.get_text(" ", strip=True).split())
-    text = re.split(r"\b(?:Lunghezza|Dislivello|\d{2,5}\s*m)\b", text, maxsplit=1)[0].strip(" -|•")
-    return text
+def to_meters(text: str) -> int:
+    m = re.search(r"([\d\.]+)\s*m\b", text or "")
+    return int(m.group(1).replace(".", "")) if m else 0
 
 
-def find_rows(soup: BeautifulSoup) -> list[Tag]:
-    candidates = (
-        soup.select("table tbody tr")
-        or soup.select(".infoneve-list li, .piste-list li, .impianti-list li")
-        or [li for li in soup.select("li") if re.search(r"Lunghezza:\s*\d+\s*m|\b\d{2,5}\s*m\b", li.get_text())]
-    )
-    return [r for r in candidates if r.get_text(strip=True)]
+def row_name(row: Tag) -> str:
+    el = row.select_one("[class*='tablerowname'] span")
+    return " ".join(el.get_text(" ", strip=True).split()) if el else ""
+
+
+def parse_rows(soup: BeautifulSoup, with_difficulty: bool) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in soup.select(ROW_SELECTOR):
+        full = row_name(row)
+        if not full or full in seen:
+            continue
+        seen.add(full)
+        code, name = split_code(full)
+        det = row_details(row)
+        item: dict[str, Any] = {"code": code, "name": name, "fullName": full, "status": detect_status(row)}
+        length = to_meters(det.get("lunghezza", ""))
+        if length:
+            item["lengthM"] = length
+        drop = to_meters(det.get("dislivello", ""))
+        if drop:
+            item["verticalM"] = drop
+        if with_difficulty:
+            item["difficulty"] = detect_difficulty(row) or "red"
+            item.setdefault("lengthM", 0)
+        extra = {k: v for k, v in det.items() if k not in ("lunghezza", "dislivello")}
+        if extra:
+            item["details"] = extra
+        items.append(item)
+    return items
+
+
+def parse_alert(soup: BeautifulSoup) -> str:
+    el = soup.select_one(".c-snowreportdetail__headeralert")
+    return " ".join(el.get_text(" ", strip=True).split()) if el else ""
 
 
 def summarize_pistes(pistes: list[dict[str, Any]]) -> dict[str, Any]:
@@ -205,52 +231,28 @@ def scrape_resort(session: requests.Session, resort: dict[str, str], debug: bool
 
     pistes_url = f"{BASE_URL}?hub={hub}&day=today&type=1&LangSetCMS=it"
     pistes_soup = fetch_html(session, pistes_url)
-    piste_rows = find_rows(pistes_soup)
+    pistes = parse_rows(pistes_soup, with_difficulty=True)
 
-    if debug and piste_rows:
-        print(f"\n[DEBUG {hub} - prva vrstica proge]:\n{piste_rows[0].prettify()[:800]}", file=sys.stderr)
-
-    pistes = []
-    seen_pistes: set[str] = set()
-    for row in piste_rows:
-        text = " ".join(row.get_text(" ", strip=True).split())
-        name = clean_item_name(row)
-        length_m = parse_length_m(text)
-        if not name or name in seen_pistes:
-            continue
-        seen_pistes.add(name)
-        pistes.append(
-            {
-                "name": name,
-                "lengthM": length_m,
-                "difficulty": detect_difficulty(row),
-                "status": detect_status(row),
-            }
-        )
-
-    lifts_url = f"{BASE_URL}?hub={hub}&day=today&type=2&LangSetCMS=it"
+    lifts_url = f"{BASE_URL}?hub={hub}&day=today&type=4&LangSetCMS=it"
     lifts_soup = fetch_html(session, lifts_url)
-    lift_rows = find_rows(lifts_soup)
+    lifts = parse_rows(lifts_soup, with_difficulty=False)
 
-    lifts = []
-    seen_lifts: set[str] = set()
-    for row in lift_rows:
-        name = clean_item_name(row)
-        if not name or name in seen_lifts:
-            continue
-        seen_lifts.add(name)
-        lifts.append(
-            {
-                "name": name,
-                "status": detect_status(row),
-            }
-        )
+    if debug:
+        for label, items in (("proge", pistes), ("naprave", lifts)):
+            print(f"\n[DEBUG {hub} - {label}: {len(items)}]", file=sys.stderr)
+            for it in items:
+                print(
+                    f"   {it['status']:7} {it.get('difficulty', ''):6} {it['code']:>4}  {it['name']}"
+                    f"  {it.get('lengthM', '')}",
+                    file=sys.stderr,
+                )
 
     return {
         "id": resort["id"],
         "name": resort["name"],
         "hub": hub,
         "sourceUrl": pistes_url,
+        "alert": parse_alert(pistes_soup),
         "summary": summarize_pistes(pistes),
         "liftsSummary": {
             "totalCount": len(lifts),

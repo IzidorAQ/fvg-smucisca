@@ -637,6 +637,7 @@
     </div>
 
     <div class="sheet-body">
+      <div id="alertCard" style="display:none;margin:0 0 10px;padding:8px 12px;border-radius:10px;background:#fef3c7;color:#78350f;font-size:13px;line-height:1.35;"></div>
       <div class="bars-card" id="barsCard"></div>
 
       <div class="tabs-row">
@@ -1043,50 +1044,47 @@
       renderAll();
     }
 
+    // Infoneve je vir resnice za seznam, stanje, dolžine in težavnost.
+    // Iz vgrajene baze se ohrani le geometrija (coords), ki jo priredimo
+    // po oznaki (code) ali po imenu. Če Infoneve za smučišče ne vrne nič,
+    // ostanejo vgrajeni podatki.
+    function mergeInfoneveList(localList, extList, isPiste) {
+      const byCode = new Map();
+      const byName = new Map();
+      for (const l of localList) {
+        if (l.code) byCode.set(String(l.code).toLowerCase(), l);
+        byName.set(normalizeName(l.name), l);
+      }
+      return extList.map(e => {
+        const code = (e.code || "").toLowerCase();
+        const local = (code && byCode.get(code))
+          || byName.get(normalizeName(e.name))
+          || byName.get(normalizeName(e.fullName || ""));
+        const item = {
+          code: e.code || (local ? local.code : ""),
+          name: e.name,
+          status: e.status || "closed",
+          coords: local ? local.coords : null
+        };
+        if (isPiste) {
+          item.difficulty = e.difficulty || (local && local.difficulty) || "red";
+          item.lengthM = Number(e.lengthM) || (local ? local.lengthM : 0) || 0;
+        }
+        return item;
+      });
+    }
+
     function mergeInfoneveData(data) {
       for (const extR of data.resorts) {
         const localR = resorts.find(r => r.id === extR.id || normalizeName(r.name) === normalizeName(extR.name));
         if (!localR) continue;
-
-        if (Array.isArray(extR.pistes)) {
-          const matchedIdx = new Set();
-          for (const ep of extR.pistes) {
-            const normE = normalizeName(ep.name);
-            const idx = localR.pistes.findIndex(lp => normalizeName(lp.name) === normE);
-            if (idx >= 0) {
-              matchedIdx.add(idx);
-              localR.pistes[idx].status = ep.status || localR.pistes[idx].status;
-              if (ep.lengthM > 0) localR.pistes[idx].lengthM = ep.lengthM;
-              if (ep.difficulty) localR.pistes[idx].difficulty = ep.difficulty;
-            } else {
-              localR.pistes.push({
-                code: "",
-                name: ep.name,
-                difficulty: ep.difficulty || "red",
-                lengthM: Number(ep.lengthM) || 0,
-                status: ep.status || "closed",
-                coords: null
-              });
-            }
-          }
+        if (Array.isArray(extR.pistes) && extR.pistes.length) {
+          localR.pistes = mergeInfoneveList(localR.pistes, extR.pistes, true);
         }
-
-        if (Array.isArray(extR.lifts)) {
-          for (const el of extR.lifts) {
-            const normE = normalizeName(el.name);
-            const idx = localR.lifts.findIndex(ll => normalizeName(ll.name) === normE);
-            if (idx >= 0) {
-              localR.lifts[idx].status = el.status || localR.lifts[idx].status;
-            } else {
-              localR.lifts.push({
-                code: "",
-                name: el.name,
-                status: el.status || "closed",
-                coords: null
-              });
-            }
-          }
+        if (Array.isArray(extR.lifts) && extR.lifts.length) {
+          localR.lifts = mergeInfoneveList(localR.lifts, extR.lifts, false);
         }
+        if (extR.alert) localR.alert = extR.alert;
       }
     }
 
@@ -1446,6 +1444,11 @@
         state.selectedResort === "all" ? "Vsa FVG smučišča (7)" : activeResorts[0].name;
       document.getElementById("sheetSummary").textContent =
         `${fmtKm(st.openM)} / ${fmtKm(st.totalM)} km (${st.openPct}%)`;
+
+      const alertEl = document.getElementById("alertCard");
+      const alertText = state.selectedResort === "all" ? "" : (activeResorts[0].alert || "");
+      alertEl.textContent = alertText ? `ⓘ ${alertText}` : "";
+      alertEl.style.display = alertText ? "block" : "none";
 
       document.getElementById("tabPistesCount").textContent = `${st.pistesOpen}/${st.pistesTotal}`;
       document.getElementById("tabLiftsCount").textContent = `${st.liftsOpen}/${st.liftsTotal}`;
