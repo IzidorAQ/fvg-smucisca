@@ -43,9 +43,20 @@ DEFAULT_RESORTS = [
 ]
 
 
+DUMP_DIR: Path | None = None
+
+
 def fetch_html(session: requests.Session, url: str) -> BeautifulSoup:
     resp = session.get(url, headers=HEADERS, timeout=25)
     resp.raise_for_status()
+    if DUMP_DIR is not None:
+        qs = parse_qs(urlparse(url).query)
+        hub = qs.get("hub", ["index"])[0]
+        typ = qs.get("type", [""])[0]
+        name = re.sub(r"[^A-Za-z0-9_-]", "_", f"{hub}_type{typ}") + ".html"
+        DUMP_DIR.mkdir(parents=True, exist_ok=True)
+        (DUMP_DIR / name).write_text(resp.text, encoding="utf-8")
+        print(f"  shranjeno: {DUMP_DIR / name} ({len(resp.text)} znakov)", file=sys.stderr)
     return BeautifulSoup(resp.text, PARSER)
 
 
@@ -254,7 +265,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Zajem podatkov PromoTurismoFVG Infoneve.")
     parser.add_argument("-o", "--output", default="data.json", help="Pot do izhodne JSON datoteke")
     parser.add_argument("--debug", action="store_true", help="Izpiše surovi HTML prve vrstice")
+    parser.add_argument("--dump", metavar="MAPA", help="Shrani surovi HTML vseh prenesenih strani v MAPO")
     args = parser.parse_args()
+
+    global DUMP_DIR
+    if args.dump:
+        DUMP_DIR = Path(args.dump).expanduser()
 
     session = requests.Session()
     resorts_meta = discover_hubs(session)
