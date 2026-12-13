@@ -179,6 +179,37 @@
       overflow: hidden;
     }
     .overview-bar > div { height: 100%; background: #16a34a; border-radius: 999px; }
+    .overview-diff {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin: 2px 0 6px;
+    }
+    .overview-diff > div {
+      background: #f8fafc;
+      border-radius: 8px;
+      padding: 5px 7px;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .overview-diff .hd {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 800;
+      font-size: 11px;
+      color: #334155;
+    }
+    .overview-diff .hd .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .overview-diff .o { color: #16a34a; font-weight: 700; }
+    .overview-diff .z { color: #dc2626; font-weight: 700; }
+    .overview-diff .mini { height: 3px; background: #e2e8f0; border-radius: 99px; margin-top: 3px; overflow: hidden; }
+    .overview-diff .mini > div { height: 100%; }
     .overview-meta {
       font-size: 12px;
       color: #475569;
@@ -1862,6 +1893,18 @@
             <span class="overview-km">${fmtKm(st.openM)} / ${fmtKm(st.totalM)} km<span class="pct${st.openPct < 30 ? " low" : ""}">${st.openPct}%</span></span>
           </div>
           <div class="overview-bar"><div style="width:${st.openPct}%"></div></div>
+          <div class="overview-diff">${[
+            ["blue", "Modre", "#2563eb"], ["red", "Rdeče", "#dc2626"], ["black", "Črne", "#111827"]
+          ].map(([k, label, color]) => {
+            const d = st.byDiff[k];
+            if (!d.totalM) return `<div><div class="hd"><span class="dot" style="background:${color}"></span>${label}</div><span style="color:#94a3b8">ni prog</span></div>`;
+            return `<div>
+              <div class="hd"><span class="dot" style="background:${color}"></span>${label} ${d.pct}%</div>
+              <div><span class="o">${fmtKm(d.openM)} km</span> odprto</div>
+              <div><span class="z">${fmtKm(d.totalM - d.openM)} km</span> zaprto</div>
+              <div class="mini"><div style="width:${d.pct}%;background:${color}"></div></div>
+            </div>`;
+          }).join("")}</div>
           <div class="overview-meta">${meta.map(m => `<span>${escapeHtml(m)}</span>`).join("")}</div>`;
         // klik na vrstico = klik na ustrezen gumb smučišča zgoraj
         btn.onclick = () => {
@@ -1917,7 +1960,7 @@
       `;
 
       document.getElementById("barsCard").innerHTML = [
-        { label: "Skupaj odprte proge", open: st.openM, total: st.totalM, pct: st.openPct, color: "#16a34a" },
+        { label: "Skupaj", open: st.openM, total: st.totalM, pct: st.openPct, color: "#16a34a" },
         { label: "Modre proge", open: st.byDiff.blue.openM, total: st.byDiff.blue.totalM, pct: st.byDiff.blue.pct, color: "#2563eb" },
         { label: "Rdeče proge", open: st.byDiff.red.openM, total: st.byDiff.red.totalM, pct: st.byDiff.red.pct, color: "#dc2626" },
         { label: "Črne proge", open: st.byDiff.black.openM, total: st.byDiff.black.totalM, pct: st.byDiff.black.pct, color: "#111827" }
@@ -1925,7 +1968,7 @@
         <div class="bar-row">
           <div class="bar-meta">
             <span>${b.label}</span>
-            <span>${fmtKm(b.open)} / ${fmtKm(b.total)} km (${b.pct}%)</span>
+            <span><b style="color:#16a34a">${fmtKm(b.open)}</b> odprto · <b style="color:#dc2626">${fmtKm(b.total - b.open)}</b> zaprto km (${b.pct}%)</span>
           </div>
           <div class="bar-track"><div class="bar-fill" style="width:${b.pct}%;background:${b.color};"></div></div>
         </div>
