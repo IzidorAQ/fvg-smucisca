@@ -13,7 +13,15 @@ Mobilno prilagojena spletna aplikacija za vseh 7 smučišč PromoTurismoFVG (CAR
 3. Pod **Actions** enkrat ročno zaženite workflow **Posodobi Infoneve data.json**, ki bo ustvaril `data.json`.
 4. (Opcijsko) V mapo `maps/` dodajte panoramske slike za ostalih 6 smučišč (`zoncolan.jpg`, `sellanevea.jpg`, `fornidisopra.jpg`, `sappada.jpg`, `piancavallo.jpg`, `sauris.jpg`), v aplikaciji uporabite gumb **TOČKE** za postavitev značk in izvoženi `panorama_pins.json` shranite v koren repozitorija.
 
-## Posodabljanje podatkov s telefona (Android / Termux)
+## Podatki v živo (Cloudflare Worker)
+
+Aplikacija ob vsakem odprtju prebere stran Infoneve prek posrednika
+`https://fvg-infoneve.pazii2004.workers.dev/` (koda: `cloudflare/worker.js`).
+Strežnik `turismofvg.it` sam ne dovoli branja z drugih strani (CORS) in blokira GitHub Actions.
+Če posrednik ne odgovori, aplikacija uporabi zadnji `data.json`, sicer vgrajene podatke.
+Desno zgoraj piše vir: **V živo: …** ali **Infoneve: …** (data.json).
+
+## Posodabljanje podatkov s telefona (Android / Termux), rezerva
 
 Strežnik `turismofvg.it` ne odgovarja GitHubovim strežnikom, zato je samodejni urnik v GitHub Actions izklopljen. Podatke posodobite s telefona.
 
