@@ -127,6 +127,10 @@
       color: var(--muted);
       cursor: pointer;
     }
+    .segmented button:disabled {
+      opacity: 0.5;
+      cursor: wait;
+    }
     .segmented button.active {
       background: var(--primary);
       color: #fff;
@@ -596,6 +600,13 @@
       </div>
       <div class="source-pill" id="sourcePill">Lokalni podatki</div>
     </div>
+    <div class="mode-row">
+      <div class="segmented" id="daySwitcher">
+        <button data-day="today" class="active">Danes</button>
+        <button data-day="tomorrow">Jutri</button>
+        <button data-day="weekend">Vikend</button>
+      </div>
+    </div>
   </div>
 
   <div class="calib-bar" id="calibBar">
@@ -891,7 +902,8 @@
       editMode: false,
       calibMode: false,
       sheetState: "collapsed",    // "collapsed" | "half" | "open"
-      dataSourceLabel: "Lokalni podatki"
+      dataSourceLabel: "Lokalni podatki",
+      day: "today"                // "today" | "tomorrow" | "weekend" (Infoneve)
     };
 
     let map = null;
@@ -1026,12 +1038,14 @@
     }
 
     let savedData = null; // vsebina data.json
+    let savedLabel = "Lokalni podatki";
 
     function applyInfoneve(live) {
       // vsakič začnemo z vgrajeno bazo, da se seznami ne mešajo:
       // vgrajeno -> data.json -> podatki v živo
+      // data.json velja samo za danes
       resorts = JSON.parse(JSON.stringify(BASE_RESORTS));
-      if (savedData) mergeInfoneveData(savedData);
+      if (savedData && state.day === "today") mergeInfoneveData(savedData);
       if (live) mergeInfoneveData(live);
     }
 
@@ -1062,6 +1076,7 @@
         // Ni zunanjega panorama_pins.json
       }
 
+      savedLabel = state.dataSourceLabel;
       document.getElementById("sourcePill").textContent = state.dataSourceLabel;
       renderAll();
 
@@ -1131,11 +1146,11 @@
       return items;
     }
 
-    async function fetchInfonevePage(hub, type) {
+    async function fetchInfonevePage(hub, type, day) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), LIVE_TIMEOUT_MS);
       try {
-        const resp = await fetch(`${LIVE_PROXY}?hub=${encodeURIComponent(hub)}&day=today&type=${type}`, { signal: ctrl.signal });
+        const resp = await fetch(`${LIVE_PROXY}?hub=${encodeURIComponent(hub)}&day=${encodeURIComponent(day)}&type=${type}`, { signal: ctrl.signal });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         return new DOMParser().parseFromString(await resp.text(), "text/html");
       } finally {
@@ -1143,8 +1158,25 @@
       }
     }
 
-    async function fetchLiveResort(id, hub) {
-      const [pDoc, lDoc] = await Promise.all([fetchInfonevePage(hub, 1), fetchInfonevePage(hub, 4)]);
+    const IT_DAY_TO_SL = {
+      lunedi: "Ponedeljek", martedi: "Torek", mercoledi: "Sreda", giovedi: "Četrtek",
+      venerdi: "Petek", sabato: "Sobota", domenica: "Nedelja",
+      oggi: "Danes", domani: "Jutri"
+    };
+
+    // Infoneve tretji gumb imenuje po dnevu (npr. "Domenica"); prevzamemo oznako.
+    function updateDayLabels(doc) {
+      const spans = doc.querySelectorAll(".c-snowreportdetail__buttontabs a span");
+      if (spans.length < 3) return;
+      const key = spans[2].textContent.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const label = IT_DAY_TO_SL[key];
+      const btn = document.querySelector('#daySwitcher button[data-day="weekend"]');
+      if (label && btn) btn.textContent = label;
+    }
+
+    async function fetchLiveResort(id, hub, day) {
+      const [pDoc, lDoc] = await Promise.all([fetchInfonevePage(hub, 1, day), fetchInfonevePage(hub, 4, day)]);
+      updateDayLabels(pDoc);
       const alertEl = pDoc.querySelector(".c-snowreportdetail__headeralert");
       return {
         id,
@@ -1155,15 +1187,47 @@
       };
     }
 
-    async function loadLiveData() {
-      if (!LIVE_PROXY) return;
+    const LIVE_CACHE_MS = 10 * 60 * 1000;
+    const liveCache = {}; // day -> { at, resorts, total }
+    let liveRequestId = 0;
+
+    function dayName(day) {
+      const btn = document.querySelector(`#daySwitcher button[data-day="${day}"]`);
+      return btn ? btn.textContent.trim() : day;
+    }
+
+    function setDayButtonsBusy(busy) {
+      document.querySelectorAll("#daySwitcher button").forEach(b => { b.disabled = busy; });
+    }
+
+    function showLive(day, entry) {
+      applyInfoneve({ resorts: entry.resorts });
+      const prefix = day === "today" ? "V živo" : `${dayName(day)} (napoved)`;
+      state.dataSourceLabel = `${prefix}: ${fmtStamp(new Date(entry.at))}`
+        + (entry.resorts.length < entry.total ? ` (${entry.resorts.length}/${entry.total})` : "");
+      document.getElementById("sourcePill").textContent = state.dataSourceLabel;
+      renderAll();
+    }
+
+    async function loadLiveData(day = state.day) {
+      if (!LIVE_PROXY) return false;
+      const cached = liveCache[day];
+      if (cached && Date.now() - cached.at < LIVE_CACHE_MS) {
+        showLive(day, cached);
+        return true;
+      }
+
+      const reqId = ++liveRequestId;
       const pill = document.getElementById("sourcePill");
       const before = state.dataSourceLabel;
-      pill.textContent = `${before} · osvežujem…`;
+      pill.textContent = `${day === "today" ? before : dayName(day)} · nalagam…`;
+      setDayButtonsBusy(true);
 
-      const results = await Promise.allSettled(
-        Object.entries(HUB_BY_RESORT).map(([id, hub]) => fetchLiveResort(id, hub))
-      );
+      const entries = Object.entries(HUB_BY_RESORT);
+      const results = await Promise.allSettled(entries.map(([id, hub]) => fetchLiveResort(id, hub, day)));
+      setDayButtonsBusy(false);
+      if (reqId !== liveRequestId) return false; // medtem je bil izbran drug dan
+
       const live = results
         .filter(r => r.status === "fulfilled" && r.value.pistes.length)
         .map(r => r.value);
@@ -1171,14 +1235,41 @@
       if (!live.length) {
         pill.textContent = before;
         console.warn("Infoneve v živo ni na voljo:", results.map(r => r.reason && String(r.reason)));
-        return;
+        return false;
       }
 
-      // smučišča, ki jih v živo ni bilo mogoče prebrati, ostanejo iz data.json
-      applyInfoneve({ resorts: live });
-      state.dataSourceLabel = `V živo: ${fmtStamp(new Date())}` + (live.length < results.length ? ` (${live.length}/${results.length})` : "");
-      pill.textContent = state.dataSourceLabel;
-      renderAll();
+      // smučišča, ki jih ni bilo mogoče prebrati, ostanejo iz data.json (le danes) ali vgrajena
+      liveCache[day] = { at: Date.now(), resorts: live, total: entries.length };
+      showLive(day, liveCache[day]);
+      return true;
+    }
+
+    function updateDaySwitcher() {
+      document.querySelectorAll("#daySwitcher button").forEach(b => {
+        b.classList.toggle("active", b.dataset.day === state.day);
+      });
+    }
+
+    async function selectDay(day) {
+      if (day === state.day) return;
+      const prev = state.day;
+      state.day = day;
+      updateDaySwitcher();
+      const ok = await loadLiveData(day);
+      if (!ok && state.day === day && day === "today") {
+        // danes brez povezave -> data.json / vgrajeni podatki
+        applyInfoneve(null);
+        state.dataSourceLabel = savedLabel;
+        document.getElementById("sourcePill").textContent = savedLabel;
+        renderAll();
+      } else if (!ok && state.day === day) {
+        // napoved ni na voljo -> nazaj na prejšnji dan
+        state.day = prev;
+        updateDaySwitcher();
+        const pill = document.getElementById("sourcePill");
+        pill.textContent = `${dayName(day)}: ni podatkov`;
+        setTimeout(() => { pill.textContent = state.dataSourceLabel; }, 3000);
+      }
     }
 
     function matchKey(name) {
@@ -1758,6 +1849,13 @@
     // =========================================================================
     // 8. DOGODKI
     // =========================================================================
+    document.querySelectorAll("#daySwitcher button").forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        selectDay(btn.dataset.day);
+      };
+    });
+
     document.querySelectorAll("#viewSwitcher button").forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
