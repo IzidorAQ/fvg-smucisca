@@ -190,6 +190,26 @@ def parse_rows(soup: BeautifulSoup, with_difficulty: bool) -> list[dict[str, Any
     return items
 
 
+def parse_summaries(soup: BeautifulSoup) -> dict[str, dict[str, str]]:
+    """Povzetek vseh smučišč iz izbirnika na vrhu strani (meteo, neve, orari, ...)."""
+    out: dict[str, dict[str, str]] = {}
+    for a in soup.select("a.c-snowreportselector"):
+        hub = parse_qs(urlparse(urljoin(BASE_URL, a.get("href", ""))).query).get("hub", [""])[0]
+        if not hub:
+            continue
+        info: dict[str, str] = {}
+        for el in a.select(".c-snowreportselector__infoelement"):
+            icon = el.select_one("[class*='__icon--']")
+            m = re.search(r"__icon--([a-z]+)", " ".join(icon.get("class", []))) if icon else None
+            key = m.group(1) if m else "meteo"
+            spans = el.select(".c-snowreportselector__infoelementlabels span")
+            val = " ".join(spans[1].get_text(" ", strip=True).split()) if len(spans) >= 2 else ""
+            if val and not re.fullmatch(r"-+", val):
+                info[key] = val
+        out[hub] = info
+    return out
+
+
 def parse_alert(soup: BeautifulSoup) -> str:
     el = soup.select_one(".c-snowreportdetail__headeralert")
     return " ".join(el.get_text(" ", strip=True).split()) if el else ""
@@ -261,6 +281,7 @@ def scrape_resort(session: requests.Session, resort: dict[str, str], debug: bool
         "hub": hub,
         "sourceUrl": pistes_url,
         "alert": parse_alert(pistes_soup),
+        "info": parse_summaries(pistes_soup).get(hub, {}),
         "summary": summarize_pistes(pistes),
         "liftsSummary": {
             "totalCount": len(lifts),

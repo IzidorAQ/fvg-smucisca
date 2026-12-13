@@ -127,6 +127,65 @@
       color: var(--muted);
       cursor: pointer;
     }
+    .info-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 0 0 10px;
+    }
+    .info-chips span {
+      font-size: 12px;
+      font-weight: 600;
+      background: #eef2f7;
+      color: #1e293b;
+      padding: 4px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .overview-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 0 0 12px;
+    }
+    .overview-row {
+      display: block;
+      width: 100%;
+      text-align: left;
+      border: 1px solid rgba(15, 23, 42, 0.1);
+      background: #fff;
+      border-radius: 12px;
+      padding: 9px 12px;
+      cursor: pointer;
+      font: inherit;
+      color: inherit;
+    }
+    .overview-row:hover { background: #f8fafc; }
+    .overview-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .overview-name { font-weight: 800; font-size: 14px; }
+    .overview-km { font-weight: 700; font-size: 13px; white-space: nowrap; }
+    .overview-km .pct { color: #16a34a; margin-left: 4px; }
+    .overview-km .pct.low { color: #dc2626; }
+    .overview-bar {
+      height: 5px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      margin: 6px 0;
+      overflow: hidden;
+    }
+    .overview-bar > div { height: 100%; background: #16a34a; border-radius: 999px; }
+    .overview-meta {
+      font-size: 12px;
+      color: #475569;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+    }
     .segmented button:disabled {
       opacity: 0.5;
       cursor: wait;
@@ -648,6 +707,8 @@
     </div>
 
     <div class="sheet-body">
+      <div class="overview-card" id="overviewCard" style="display:none;"></div>
+      <div class="info-chips" id="infoChips" style="display:none;"></div>
       <div id="alertCard" style="display:none;margin:0 0 10px;padding:8px 12px;border-radius:10px;background:#fef3c7;color:#78350f;font-size:13px;line-height:1.35;"></div>
       <div class="bars-card" id="barsCard"></div>
 
@@ -1219,6 +1280,27 @@
       if (label && btn) btn.textContent = label;
     }
 
+    // Povzetek vseh smučišč (zgornji izbirnik na vsaki strani Infoneve):
+    // meteo, neve in pista, orari, impianti, piste %, tappeti, strutture, fondo
+    function parseSummaries(doc) {
+      const out = {};
+      for (const a of doc.querySelectorAll("a.c-snowreportselector")) {
+        const hub = (new URL(a.getAttribute("href") || "", location.href).searchParams.get("hub") || "");
+        if (!hub) continue;
+        const info = {};
+        for (const el of a.querySelectorAll(".c-snowreportselector__infoelement")) {
+          const icon = el.querySelector("[class*='__icon--']");
+          const m = icon ? icon.className.match(/__icon--([a-z]+)/) : null;
+          const key = m ? m[1] : "meteo";
+          const spans = el.querySelectorAll(".c-snowreportselector__infoelementlabels span");
+          const val = spans.length >= 2 ? spans[1].textContent.replace(/\s+/g, " ").trim() : "";
+          if (val && !/^-+$/.test(val)) info[key] = val;
+        }
+        out[hub] = info;
+      }
+      return out;
+    }
+
     async function fetchLiveResort(id, hub, day) {
       const [pDoc, lDoc] = await Promise.all([fetchInfonevePage(hub, 1, day), fetchInfonevePage(hub, 4, day)]);
       updateDayLabels(pDoc);
@@ -1226,6 +1308,7 @@
       return {
         id,
         hub,
+        allInfo: parseSummaries(pDoc),
         alert: alertEl ? alertEl.textContent.replace(/\s+/g, " ").trim() : "",
         pistes: parseInfoneveRows(pDoc, true),
         lifts: parseInfoneveRows(lDoc, false)
@@ -1246,7 +1329,7 @@
     }
 
     function showLive(day, entry) {
-      applyInfoneve({ resorts: entry.resorts });
+      applyInfoneve({ resorts: entry.resorts, infoByHub: entry.infoByHub });
       state.dataSourceLabel = (day === "today"
         ? `V živo: ${fmtStamp(new Date(entry.at))}`
         : `Napoved: ${dayName(day)}`)
@@ -1285,7 +1368,11 @@
       }
 
       // smučišča, ki jih ni bilo mogoče prebrati, ostanejo iz data.json (le danes) ali vgrajena
-      liveCache[day] = { at: Date.now(), resorts: live, total: entries.length };
+      const infoByHub = {};
+      for (const r of results) {
+        if (r.status === "fulfilled") Object.assign(infoByHub, r.value.allInfo);
+      }
+      liveCache[day] = { at: Date.now(), resorts: live, total: entries.length, infoByHub };
       showLive(day, liveCache[day]);
       return true;
     }
@@ -1372,6 +1459,14 @@
           localR.lifts = mergeInfoneveList(localR.lifts, extR.lifts, false);
         }
         if (extR.alert) localR.alert = extR.alert;
+        if (extR.info) localR.info = extR.info;
+      }
+      // povzetek (sneg, vreme, ure) za vsa smučišča, tudi če njihova stran ni uspela
+      if (data.infoByHub) {
+        for (const r of resorts) {
+          const info = data.infoByHub[HUB_BY_RESORT[r.id]];
+          if (info && Object.keys(info).length) r.info = info;
+        }
       }
     }
 
@@ -1721,6 +1816,62 @@
       }
     }
 
+    function infoParts(info, full) {
+      if (!info) return [];
+      const parts = [];
+      if (info.neve) parts.push(`❄️ ${info.neve.replace(/\s*-\s*/g, "–")}`);
+      if (info.meteo) parts.push(`🌡️ ${info.meteo.replace(".", ",")}`);
+      if (info.orari) parts.push(`🕘 ${info.orari}`);
+      if (full) {
+        if (info.tappeti && info.tappeti !== "0/0") parts.push(`Trakovi ${info.tappeti}`);
+        if (info.fondo) parts.push(`Tek ${info.fondo}`);
+        if (info.strutture) parts.push(`Koče ${info.strutture}`);
+      }
+      return parts;
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function renderOverview(activeResorts) {
+      const card = document.getElementById("overviewCard");
+      const chips = document.getElementById("infoChips");
+
+      if (state.selectedResort !== "all") {
+        card.style.display = "none";
+        const parts = infoParts(activeResorts[0].info, true);
+        chips.innerHTML = parts.map(p => `<span>${escapeHtml(p)}</span>`).join("");
+        chips.style.display = parts.length ? "flex" : "none";
+        return;
+      }
+
+      chips.style.display = "none";
+      card.style.display = "flex";
+      card.innerHTML = "";
+      const rows = resorts
+        .map((r, i) => ({ r, i, st: computeStats([r]) }))
+        .sort((a, b) => b.st.openPct - a.st.openPct);
+      for (const { r, i, st } of rows) {
+        const btn = document.createElement("button");
+        btn.className = "overview-row";
+        const meta = [`🚡 ${st.liftsOpen}/${st.liftsTotal}`, ...infoParts(r.info, false)];
+        btn.innerHTML = `
+          <div class="overview-top">
+            <span class="overview-name">${escapeHtml(r.name)}</span>
+            <span class="overview-km">${fmtKm(st.openM)} / ${fmtKm(st.totalM)} km<span class="pct${st.openPct < 30 ? " low" : ""}">${st.openPct}%</span></span>
+          </div>
+          <div class="overview-bar"><div style="width:${st.openPct}%"></div></div>
+          <div class="overview-meta">${meta.map(m => `<span>${escapeHtml(m)}</span>`).join("")}</div>`;
+        // klik na vrstico = klik na ustrezen gumb smučišča zgoraj
+        btn.onclick = () => {
+          const chip = document.querySelectorAll("#resortBar .resort-chip")[i + 1];
+          if (chip) chip.click();
+        };
+        card.appendChild(btn);
+      }
+    }
+
     function renderSheet() {
       const activeResorts = state.selectedResort === "all"
         ? resorts
@@ -1731,6 +1882,8 @@
         state.selectedResort === "all" ? "Vsa FVG smučišča (7)" : activeResorts[0].name;
       document.getElementById("sheetSummary").textContent =
         `${fmtKm(st.openM)} / ${fmtKm(st.totalM)} km (${st.openPct}%)`;
+
+      renderOverview(activeResorts);
 
       const alertEl = document.getElementById("alertCard");
       const alertText = state.selectedResort === "all" ? "" : (activeResorts[0].alert || "");
