@@ -604,7 +604,7 @@
       <div class="segmented" id="daySwitcher">
         <button data-day="today" class="active">Danes</button>
         <button data-day="tomorrow">Jutri</button>
-        <button data-day="weekend">Vikend</button>
+        <button data-day="weekend">Nedelja</button>
       </div>
     </div>
   </div>
@@ -1202,8 +1202,9 @@
 
     function showLive(day, entry) {
       applyInfoneve({ resorts: entry.resorts });
-      const prefix = day === "today" ? "V živo" : `${dayName(day)} (napoved)`;
-      state.dataSourceLabel = `${prefix}: ${fmtStamp(new Date(entry.at))}`
+      state.dataSourceLabel = (day === "today"
+        ? `V živo: ${fmtStamp(new Date(entry.at))}`
+        : `Napoved: ${dayName(day)}`)
         + (entry.resorts.length < entry.total ? ` (${entry.resorts.length}/${entry.total})` : "");
       document.getElementById("sourcePill").textContent = state.dataSourceLabel;
       renderAll();
