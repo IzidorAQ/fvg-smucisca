@@ -604,7 +604,7 @@
       <div class="segmented" id="daySwitcher">
         <button data-day="today" class="active">Danes</button>
         <button data-day="tomorrow">Jutri</button>
-        <button data-day="weekend">Vikend</button>
+        <button data-day="weekend">Nedelja</button>
       </div>
     </div>
   </div>
@@ -1158,20 +1158,45 @@
       }
     }
 
-    const IT_DAY_TO_SL = {
-      lunedi: "Ponedeljek", martedi: "Torek", mercoledi: "Sreda", giovedi: "Četrtek",
-      venerdi: "Petek", sabato: "Sobota", domenica: "Nedelja",
-      oggi: "Danes", domani: "Jutri"
-    };
+    // Infoneve tretji zavihek ("day=weekend") poimenuje z dnevom v tednu, npr. "Domenica",
+    // brez datuma. Razumemo ga kot prvi tak dan od jutri naprej
+    // (na nedeljo "Domenica" = naslednja nedelja).
+    const IT_WEEKDAY = { domenica: 0, lunedi: 1, martedi: 2, mercoledi: 3, giovedi: 4, venerdi: 5, sabato: 6 };
+    const SL_WEEKDAY_SHORT = ["ned", "pon", "tor", "sre", "čet", "pet", "sob"];
+    let weekendWeekday = 0; // privzeto nedelja
 
-    // Infoneve tretji gumb imenuje po dnevu (npr. "Domenica"); prevzamemo oznako.
+    function dateForDay(day) {
+      const d = new Date();
+      d.setHours(12, 0, 0, 0);
+      if (day === "tomorrow") d.setDate(d.getDate() + 1);
+      if (day === "weekend") {
+        d.setDate(d.getDate() + 1);
+        while (d.getDay() !== weekendWeekday) d.setDate(d.getDate() + 1);
+      }
+      return d;
+    }
+
+    function fmtDayShort(d) {
+      return `${SL_WEEKDAY_SHORT[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}.`;
+    }
+
+    function renderDayButtons() {
+      const names = { today: "Danes", tomorrow: "Jutri" };
+      document.querySelectorAll("#daySwitcher button").forEach(btn => {
+        const d = dateForDay(btn.dataset.day);
+        const name = names[btn.dataset.day];
+        btn.textContent = name ? `${name} · ${d.getDate()}. ${d.getMonth() + 1}.` : fmtDayShort(d);
+      });
+    }
+
     function updateDayLabels(doc) {
       const spans = doc.querySelectorAll(".c-snowreportdetail__buttontabs a span");
       if (spans.length < 3) return;
       const key = spans[2].textContent.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-      const label = IT_DAY_TO_SL[key];
-      const btn = document.querySelector('#daySwitcher button[data-day="weekend"]');
-      if (label && btn) btn.textContent = label;
+      if (key in IT_WEEKDAY && IT_WEEKDAY[key] !== weekendWeekday) {
+        weekendWeekday = IT_WEEKDAY[key];
+        renderDayButtons();
+      }
     }
 
     async function fetchLiveResort(id, hub, day) {
@@ -1192,8 +1217,7 @@
     let liveRequestId = 0;
 
     function dayName(day) {
-      const btn = document.querySelector(`#daySwitcher button[data-day="${day}"]`);
-      return btn ? btn.textContent.trim() : day;
+      return fmtDayShort(dateForDay(day));
     }
 
     function setDayButtonsBusy(busy) {
@@ -1202,8 +1226,9 @@
 
     function showLive(day, entry) {
       applyInfoneve({ resorts: entry.resorts });
-      const prefix = day === "today" ? "V živo" : `${dayName(day)} (napoved)`;
-      state.dataSourceLabel = `${prefix}: ${fmtStamp(new Date(entry.at))}`
+      state.dataSourceLabel = (day === "today"
+        ? `V živo: ${fmtStamp(new Date(entry.at))}`
+        : `Napoved za ${dayName(day)}`)
         + (entry.resorts.length < entry.total ? ` (${entry.resorts.length}/${entry.total})` : "");
       document.getElementById("sourcePill").textContent = state.dataSourceLabel;
       renderAll();
@@ -1220,7 +1245,7 @@
       const reqId = ++liveRequestId;
       const pill = document.getElementById("sourcePill");
       const before = state.dataSourceLabel;
-      pill.textContent = `${day === "today" ? before : dayName(day)} · nalagam…`;
+      pill.textContent = day === "today" ? `${before} · osvežujem…` : `${dayName(day)} · nalagam…`;
       setDayButtonsBusy(true);
 
       const entries = Object.entries(HUB_BY_RESORT);
@@ -1267,7 +1292,7 @@
         state.day = prev;
         updateDaySwitcher();
         const pill = document.getElementById("sourcePill");
-        pill.textContent = `${dayName(day)}: ni podatkov`;
+        pill.textContent = `Za ${dayName(day)} ni podatkov`;
         setTimeout(() => { pill.textContent = state.dataSourceLabel; }, 3000);
       }
     }
@@ -1849,6 +1874,7 @@
     // =========================================================================
     // 8. DOGODKI
     // =========================================================================
+    renderDayButtons();
     document.querySelectorAll("#daySwitcher button").forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
