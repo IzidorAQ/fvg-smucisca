@@ -18,6 +18,7 @@
       --open: #16a34a;
       --closed: #dc2626;
       --partial: #f59e0b;
+      --unknown: #94a3b8;
       --blue: #2563eb;
       --red: #dc2626;
       --black: #111827;
@@ -171,6 +172,7 @@
     .overview-km { font-weight: 700; font-size: 13px; white-space: nowrap; }
     .overview-km .pct { color: #16a34a; margin-left: 4px; }
     .overview-km .pct.low { color: #dc2626; }
+    .overview-km .pct.unk { color: #94a3b8; }
     .overview-bar {
       height: 5px;
       background: #e2e8f0;
@@ -608,6 +610,7 @@
     .status-badge.open { background: var(--open); }
     .status-badge.closed { background: var(--closed); }
     .status-badge.partial { background: var(--partial); }
+    .status-badge.unknown { background: var(--unknown); }
 
     /* Panorama pin markers */
     .pano-pin {
@@ -629,6 +632,7 @@
     .pano-pin.open { background: var(--open); }
     .pano-pin.closed { background: var(--closed); }
     .pano-pin.partial { background: var(--partial); }
+    .pano-pin.unknown { background: var(--unknown); }
     .pano-pin .diff-dot {
       width: 7px;
       height: 7px;
@@ -688,7 +692,7 @@
         <button data-view="gps">GPS Zemljevid</button>
         <button data-view="panorama" class="active">Panorama</button>
       </div>
-      <div class="source-pill" id="sourcePill">Lokalni podatki</div>
+      <div class="source-pill" id="sourcePill">Nalagam podatke…</div>
     </div>
     <div class="mode-row">
       <div class="segmented" id="daySwitcher">
@@ -1138,7 +1142,17 @@
     const STORAGE_EDITS_KEY = "fvg_ski_manual_edits_v2";
     const STORAGE_PINS_KEY = "fvg_ski_pano_pins_v1";
 
-    let resorts = JSON.parse(JSON.stringify(BASE_RESORTS));
+    // Vgrajena baza da samo seznam, dolžine in GPS linije; stanja so neznana (siva),
+    // dokler ne pridejo podatki v živo (ali dovolj svež data.json).
+    function cloneBaseUnknown() {
+      const list = JSON.parse(JSON.stringify(BASE_RESORTS));
+      for (const r of list) {
+        for (const x of r.pistes) x.status = "unknown";
+        for (const x of r.lifts) x.status = "unknown";
+      }
+      return list;
+    }
+    let resorts = cloneBaseUnknown();
     let manualEdits = JSON.parse(localStorage.getItem(STORAGE_EDITS_KEY) || "{}");
     let panoPins = mergeDeep(JSON.parse(JSON.stringify(DEFAULT_PANO_PINS)), JSON.parse(localStorage.getItem(STORAGE_PINS_KEY) || "{}"));
     let customPanoUrls = {};
@@ -1155,7 +1169,7 @@
       editMode: false,
       calibMode: false,
       sheetState: "collapsed",    // "collapsed" | "half" | "open"
-      dataSourceLabel: "Lokalni podatki",
+      dataSourceLabel: "Nalagam podatke…",
       day: "today"                // "today" | "tomorrow" | "weekend" (Infoneve)
     };
 
@@ -1202,24 +1216,28 @@
 
     function getEffectiveStatus(resortId, type, item) {
       const k = editKey(resortId, type, item.name);
-      return manualEdits[k] || item.status || "closed";
+      // brez podatkov v živo je stanje neznano (sivo); tudi ročni popravki se takrat ne upoštevajo
+      if (!item.status || item.status === "unknown") return "unknown";
+      return manualEdits[k] || item.status;
     }
 
     function cycleStatus(s) {
       if (s === "open") return "closed";
       if (s === "closed") return "partial";
-      return "open";
+      return "open"; // tudi iz "unknown"
     }
 
     function statusColor(s) {
       if (s === "open") return "#16a34a";
       if (s === "partial") return "#f59e0b";
+      if (s === "unknown") return "#94a3b8";
       return "#dc2626";
     }
 
     function statusLabel(s) {
       if (s === "open") return "Odprto";
       if (s === "partial") return "Delno";
+      if (s === "unknown") return "Ni podatka";
       return "Zaprto";
     }
 
@@ -1231,20 +1249,22 @@
 
     function computeStats(resortList) {
       const s = {
-        totalM: 0, openM: 0,
+        totalM: 0, openM: 0, closedM: 0, hasData: false,
         pistesTotal: 0, pistesOpen: 0,
         liftsTotal: 0, liftsOpen: 0,
         byDiff: {
-          blue: { totalM: 0, openM: 0, count: 0, openCount: 0 },
-          red: { totalM: 0, openM: 0, count: 0, openCount: 0 },
-          black: { totalM: 0, openM: 0, count: 0, openCount: 0 }
+          blue: { totalM: 0, openM: 0, closedM: 0, count: 0, openCount: 0 },
+          red: { totalM: 0, openM: 0, closedM: 0, count: 0, openCount: 0 },
+          black: { totalM: 0, openM: 0, closedM: 0, count: 0, openCount: 0 }
         }
       };
 
       for (const r of resortList) {
         for (const l of r.lifts) {
           s.liftsTotal++;
-          if (getEffectiveStatus(r.id, "lift", l) === "open") s.liftsOpen++;
+          const ls = getEffectiveStatus(r.id, "lift", l);
+          if (ls !== "unknown") s.hasData = true;
+          if (ls === "open") s.liftsOpen++;
         }
         for (const p of r.pistes) {
           const st = getEffectiveStatus(r.id, "piste", p);
@@ -1254,6 +1274,11 @@
           s.totalM += len;
           s.byDiff[d].totalM += len;
           s.byDiff[d].count++;
+          if (st !== "unknown") s.hasData = true;
+          if (st !== "unknown" && st !== "open") {
+            s.closedM += len;
+            s.byDiff[d].closedM += len;
+          }
           if (st === "open") {
             s.pistesOpen++;
             s.openM += len;
@@ -1262,10 +1287,14 @@
           }
         }
       }
-      s.openPct = s.totalM > 0 ? Math.round((s.openM / s.totalM) * 100) : 0;
+      // odstotki in "skupaj" samo iz prog z znanim stanjem
+      s.knownM = s.openM + s.closedM;
+      s.openPct = s.knownM > 0 ? Math.round((s.openM / s.knownM) * 100) : 0;
+      s.pctText = s.hasData ? `${s.openPct}%` : "–";
       for (const d of ["blue", "red", "black"]) {
         const b = s.byDiff[d];
-        b.pct = b.totalM > 0 ? Math.round((b.openM / b.totalM) * 100) : 0;
+        b.knownM = b.openM + b.closedM;
+        b.pct = b.knownM > 0 ? Math.round((b.openM / b.knownM) * 100) : 0;
       }
       return s;
     }
@@ -1291,13 +1320,14 @@
     }
 
     let savedData = null; // vsebina data.json
-    let savedLabel = "Lokalni podatki";
+    let savedLabel = "Ni podatkov v živo";
+    const SAVED_DATA_MAX_AGE_MS = 6 * 60 * 60 * 1000; // starejši data.json se ne prikaže
 
     function applyInfoneve(live) {
       // vsakič začnemo z vgrajeno bazo, da se seznami ne mešajo:
       // vgrajeno -> data.json -> podatki v živo
       // data.json velja samo za danes
-      resorts = JSON.parse(JSON.stringify(BASE_RESORTS));
+      resorts = cloneBaseUnknown();
       if (savedData && state.day === "today") mergeInfoneveData(savedData);
       if (live) mergeInfoneveData(live);
     }
@@ -1308,11 +1338,13 @@
         const resp = await fetch("./data.json", { cache: "no-store" });
         if (resp.ok) {
           const data = await resp.json();
-          if (Array.isArray(data.resorts) && data.resorts.length) {
+          const dt = data.updatedAt ? new Date(data.updatedAt) : null;
+          const fresh = dt && !isNaN(dt) && Date.now() - dt.getTime() <= SAVED_DATA_MAX_AGE_MS;
+          if (fresh && Array.isArray(data.resorts) && data.resorts.length) {
             savedData = data;
             applyInfoneve(null);
-            const dt = data.updatedAt ? new Date(data.updatedAt) : null;
-            state.dataSourceLabel = dt && !isNaN(dt) ? `Infoneve: ${fmtStamp(dt)}` : "Infoneve (data.json)";
+            state.dataSourceLabel = `Infoneve: ${fmtStamp(dt)}`;
+            savedLabel = state.dataSourceLabel;
           }
         }
       } catch (e) {
@@ -1329,7 +1361,6 @@
         // Ni zunanjega panorama_pins.json
       }
 
-      savedLabel = state.dataSourceLabel;
       document.getElementById("sourcePill").textContent = state.dataSourceLabel;
       renderAll();
 
@@ -1509,7 +1540,9 @@
         .map(r => r.value);
 
       if (!live.length) {
-        pill.textContent = before;
+        // brez podatkov v živo: zadnji svež data.json ali sivo
+        state.dataSourceLabel = day === "today" ? savedLabel : before;
+        pill.textContent = state.dataSourceLabel;
         console.warn("Infoneve v živo ni na voljo:", results.map(r => r.reason && String(r.reason)));
         return false;
       }
@@ -1705,7 +1738,7 @@
           const marker = L.marker(r.center, {
             icon: L.divIcon({
               className: "",
-              html: `<div class="pano-pin ${st.openPct > 0 ? "open" : "closed"}" style="padding:3px 9px;height:auto;">${r.name} · ${st.openPct}%</div>`,
+              html: `<div class="pano-pin ${!st.hasData ? "unknown" : st.openPct > 0 ? "open" : "closed"}" style="padding:3px 9px;height:auto;">${r.name} · ${st.pctText}</div>`,
               iconSize: [120, 26],
               iconAnchor: [60, 13]
             })
@@ -1930,7 +1963,7 @@
       const allStats = computeStats(resorts);
       const allBtn = document.createElement("button");
       allBtn.className = "resort-chip" + (state.selectedResort === "all" ? " active" : "");
-      allBtn.innerHTML = `Vsa (7) <span class="pct">${allStats.openPct}%</span>`;
+      allBtn.innerHTML = `Vsa (7) <span class="pct">${allStats.pctText}</span>`;
       allBtn.onclick = () => {
         state.selectedResort = "all";
         if (state.viewMode === "panorama") {
@@ -1949,7 +1982,7 @@
         const st = computeStats([r]);
         const btn = document.createElement("button");
         btn.className = "resort-chip" + (state.selectedResort === r.id ? " active" : "");
-        btn.innerHTML = `${r.name.split(" / ")[0]} <span class="pct">${st.openPct}%</span>`;
+        btn.innerHTML = `${r.name.split(" / ")[0]} <span class="pct">${st.pctText}</span>`;
         btn.onclick = () => {
           state.selectedResort = r.id;
           if (state.viewMode !== state.preferredView) {
@@ -2004,15 +2037,15 @@
       card.innerHTML = "";
       const rows = resorts
         .map((r, i) => ({ r, i, st: computeStats([r]) }))
-        .sort((a, b) => b.st.openPct - a.st.openPct);
+        .sort((a, b) => (b.st.hasData - a.st.hasData) || (b.st.openPct - a.st.openPct));
       for (const { r, i, st } of rows) {
         const btn = document.createElement("button");
         btn.className = "overview-row";
-        const meta = [`🚡 ${st.liftsOpen}/${st.liftsTotal}`, ...infoParts(r.info, false)];
+        const meta = [st.hasData ? `🚡 ${st.liftsOpen}/${st.liftsTotal}` : "Ni podatkov v živo", ...infoParts(r.info, false)];
         btn.innerHTML = `
           <div class="overview-top">
             <span class="overview-name">${escapeHtml(r.name)}</span>
-            <span class="overview-km">${fmtKm(st.openM)} / ${fmtKm(st.totalM)} km<span class="pct${st.openPct < 30 ? " low" : ""}">${st.openPct}%</span></span>
+            <span class="overview-km">${st.hasData ? `${fmtKm(st.openM)} / ${fmtKm(st.knownM)} km` : "–"}<span class="pct${!st.hasData ? " unk" : st.openPct < 30 ? " low" : ""}">${st.pctText}</span></span>
           </div>
           <div class="overview-bar"><div style="width:${st.openPct}%"></div></div>
           <div class="overview-diff">${[
@@ -2020,10 +2053,11 @@
           ].map(([k, label, color]) => {
             const d = st.byDiff[k];
             if (!d.totalM) return `<div><div class="hd"><span class="dot" style="background:${color}"></span>${label}</div><span style="color:#94a3b8">ni prog</span></div>`;
+            if (!st.hasData) return `<div><div class="hd"><span class="dot" style="background:${color}"></span>${label}</div><span style="color:#94a3b8">ni podatka</span></div>`;
             return `<div>
               <div class="hd"><span class="dot" style="background:${color}"></span>${label} ${d.pct}%</div>
               <div><span class="o">${fmtKm(d.openM)} km</span> odprto</div>
-              <div><span class="z">${fmtKm(d.totalM - d.openM)} km</span> zaprto</div>
+              <div><span class="z">${fmtKm(d.closedM)} km</span> zaprto</div>
               <div class="mini"><div style="width:${d.pct}%;background:${color}"></div></div>
             </div>`;
           }).join("")}</div>
@@ -2045,8 +2079,11 @@
       const st = computeStats(activeResorts);
       document.getElementById("sheetTitle").textContent =
         state.selectedResort === "all" ? "Vsa FVG smučišča (7)" : activeResorts[0].name;
-      document.getElementById("sheetSummary").textContent =
-        `${fmtKm(st.openM)} / ${fmtKm(st.totalM)} km (${st.openPct}%)`;
+      document.getElementById("sheetSummary").textContent = st.hasData
+        ? `${fmtKm(st.openM)} / ${fmtKm(st.knownM)} km (${st.openPct}%)`
+        : "Ni podatkov v živo";
+      document.getElementById("sheetSummary").style.color = st.hasData ? "" : "#94a3b8";
+      const dash = v => st.hasData ? v : "–";
 
       renderOverview(activeResorts);
 
@@ -2055,44 +2092,46 @@
       alertEl.textContent = alertText ? `ⓘ ${alertText}` : "";
       alertEl.style.display = alertText ? "block" : "none";
 
-      document.getElementById("tabPistesCount").textContent = `${st.pistesOpen}/${st.pistesTotal}`;
-      document.getElementById("tabLiftsCount").textContent = `${st.liftsOpen}/${st.liftsTotal}`;
+      document.getElementById("tabPistesCount").textContent = dash(`${st.pistesOpen}/${st.pistesTotal}`);
+      document.getElementById("tabLiftsCount").textContent = dash(`${st.liftsOpen}/${st.liftsTotal}`);
 
       document.getElementById("miniStats").innerHTML = `
         <div class="mini-stat">
           <div class="lbl">Naprave</div>
-          <div class="val">${st.liftsOpen}/${st.liftsTotal}</div>
-          <div class="pct">${st.liftsTotal ? Math.round(st.liftsOpen / st.liftsTotal * 100) : 0}%</div>
+          <div class="val">${dash(`${st.liftsOpen}/${st.liftsTotal}`)}</div>
+          <div class="pct">${dash(`${st.liftsTotal ? Math.round(st.liftsOpen / st.liftsTotal * 100) : 0}%`)}</div>
         </div>
         <div class="mini-stat">
           <div class="lbl"><span class="dot blue"></span>Modre</div>
-          <div class="val">${fmtKm(st.byDiff.blue.openM)} km</div>
-          <div class="pct">${st.byDiff.blue.pct}%</div>
+          <div class="val">${dash(`${fmtKm(st.byDiff.blue.openM)} km`)}</div>
+          <div class="pct">${dash(`${st.byDiff.blue.pct}%`)}</div>
         </div>
         <div class="mini-stat">
           <div class="lbl"><span class="dot red"></span>Rdeče</div>
-          <div class="val">${fmtKm(st.byDiff.red.openM)} km</div>
-          <div class="pct">${st.byDiff.red.pct}%</div>
+          <div class="val">${dash(`${fmtKm(st.byDiff.red.openM)} km`)}</div>
+          <div class="pct">${dash(`${st.byDiff.red.pct}%`)}</div>
         </div>
         <div class="mini-stat">
           <div class="lbl"><span class="dot black"></span>Črne</div>
-          <div class="val">${fmtKm(st.byDiff.black.openM)} km</div>
-          <div class="pct">${st.byDiff.black.pct}%</div>
+          <div class="val">${dash(`${fmtKm(st.byDiff.black.openM)} km`)}</div>
+          <div class="pct">${dash(`${st.byDiff.black.pct}%`)}</div>
         </div>
       `;
 
       document.getElementById("barsCard").innerHTML = [
-        { label: "Skupaj", open: st.openM, total: st.totalM, pct: st.openPct, color: "#16a34a" },
-        { label: "Modre proge", open: st.byDiff.blue.openM, total: st.byDiff.blue.totalM, pct: st.byDiff.blue.pct, color: "#2563eb" },
-        { label: "Rdeče proge", open: st.byDiff.red.openM, total: st.byDiff.red.totalM, pct: st.byDiff.red.pct, color: "#dc2626" },
-        { label: "Črne proge", open: st.byDiff.black.openM, total: st.byDiff.black.totalM, pct: st.byDiff.black.pct, color: "#111827" }
+        { label: "Skupaj", open: st.openM, closed: st.closedM, pct: st.openPct, color: "#16a34a" },
+        { label: "Modre proge", open: st.byDiff.blue.openM, closed: st.byDiff.blue.closedM, pct: st.byDiff.blue.pct, color: "#2563eb" },
+        { label: "Rdeče proge", open: st.byDiff.red.openM, closed: st.byDiff.red.closedM, pct: st.byDiff.red.pct, color: "#dc2626" },
+        { label: "Črne proge", open: st.byDiff.black.openM, closed: st.byDiff.black.closedM, pct: st.byDiff.black.pct, color: "#111827" }
       ].map(b => `
         <div class="bar-row">
           <div class="bar-meta">
             <span>${b.label}</span>
-            <span><b style="color:#16a34a">${fmtKm(b.open)}</b> odprto · <b style="color:#dc2626">${fmtKm(b.total - b.open)}</b> zaprto km (${b.pct}%)</span>
+            <span>${st.hasData
+              ? `<b style="color:#16a34a">${fmtKm(b.open)}</b> odprto · <b style="color:#dc2626">${fmtKm(b.closed)}</b> zaprto km (${b.pct}%)`
+              : `<span style="color:#94a3b8">ni podatka</span>`}</span>
           </div>
-          <div class="bar-track"><div class="bar-fill" style="width:${b.pct}%;background:${b.color};"></div></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${st.hasData ? b.pct : 0}%;background:${b.color};"></div></div>
         </div>
       `).join("");
 
